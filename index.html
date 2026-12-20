@@ -68,6 +68,8 @@ video{width:100%;border-radius:14px;background:#000;aspect-ratio:1/1;object-fit:
   <canvas id="c" class="hide"></canvas>
   <div id="res">Kamera wird gestartet …</div>
   <div class="card" style="margin-top:12px">
+    <label for="ph" style="margin-top:0">Foto aufnehmen &amp; prüfen (falls Live-Scan nicht klappt)</label>
+    <input id="ph" type="file" accept="image/*" capture="environment">
     <label for="mc">Code manuell eingeben</label>
     <div class="row"><div><input id="mc" placeholder="z. B. K7P2M9QX" autocapitalize="characters"></div><div style="flex:0 0 110px"><button class="btn" style="margin:0" id="mb">Prüfen</button></div></div>
   </div>
@@ -148,7 +150,8 @@ $('#osh').onclick=()=>{
 
 // Einlass
 const v=$('#v'),cv=$('#c'),cx=cv.getContext('2d',{willReadFrequently:true}),res=$('#res');
-let stream=null,scanning=false,last='',lastT=0;
+let stream=null,scanning=false,last='',lastT=0,busy=false,det=null;
+try{if('BarcodeDetector' in window)det=new BarcodeDetector({formats:['qr_code']})}catch(e){det=null}
 function show(cls,html){res.className=cls;res.innerHTML=html}
 function count(){const u=S.guests.filter(g=>g.used).length;$('#cnt').textContent=u+' von '+S.guests.length+' Gästen eingelassen'}
 function handle(text){
@@ -160,17 +163,51 @@ function handle(text){
   g.used=new Date().toISOString();save();renderList();count();
   show('ok','✓ Willkommen, '+esc(g.name)+'!<small>Ticket '+pad(g.nr)+' / '+pad(S.guests.length)+'</small>');navigator.vibrate&&navigator.vibrate(120);
 }
-function tick(){
+async function decode(src,w,h){
+  let t=null;
+  if(det){try{const r=await det.detect(src);if(r.length)t=r[0].rawValue}catch(e){}}
+  if(!t&&window.jsQR){
+    const sc=Math.min(1,960/w);cv.width=Math.round(w*sc);cv.height=Math.round(h*sc);
+    cx.drawImage(src,0,0,cv.width,cv.height);
+    const d=cx.getImageData(0,0,cv.width,cv.height);
+    const q=jsQR(d.data,d.width,d.height,{inversionAttempts:'attemptBoth'});
+    if(q&&q.data)t=q.data;
+  }
+  return t;
+}
+async function tick(){
   if(!scanning)return;
-  if(v.readyState===4&&v.videoWidth){cv.width=v.videoWidth;cv.height=v.videoHeight;cx.drawImage(v,0,0);
-    const d=cx.getImageData(0,0,cv.width,cv.height),q=jsQR(d.data,d.width,d.height);if(q&&q.data)handle(q.data)}
-  requestAnimationFrame(tick);
+  if(!busy&&v.readyState>=2&&v.videoWidth){
+    busy=true;
+    try{const t=await decode(v,v.videoWidth,v.videoHeight);if(t)handle(t)}catch(e){}
+    busy=false;
+  }
+  setTimeout(()=>requestAnimationFrame(tick),90);
 }
 async function startCam(){
   if(scanning)return;
-  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;await v.play();scanning=true;show('','Bereit – QR-Code vor die Kamera halten');tick()}
-  catch(e){show('warn','Kamera nicht verfügbar<small>Seite direkt im Browser öffnen und Kamerazugriff erlauben – oder Code unten eintippen.</small>')}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){show('warn','Kamera nicht unterstützt<small>Bitte „Foto aufnehmen“ unten nutzen oder den Code eintippen.</small>');return}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    v.srcObject=stream;v.setAttribute('playsinline','');v.muted=true;await v.play();scanning=true;
+    if(!det&&!window.jsQR)show('warn','Scanner-Bibliothek nicht geladen<small>Bitte Seite neu laden oder „Foto aufnehmen“ nutzen.</small>');
+    else show('','Kamera läuft – QR-Code ruhig vor die Kamera halten');
+    tick();
+  }catch(e){
+    const m=e&&e.name==='NotAllowedError'?'Kamerazugriff wurde abgelehnt. Bitte in den Browser-Einstellungen für diese Seite erlauben und neu laden.':'Kamera konnte nicht gestartet werden ('+(e&&e.name||'Fehler')+').';
+    show('warn','Kamera nicht verfügbar<small>'+m+' Alternativ: „Foto aufnehmen“ oder Code eintippen.</small>');
+  }
 }
+$('#ph').onchange=async function(){
+  const f=this.files&&this.files[0];if(!f)return;
+  show('','Foto wird geprüft …');
+  try{
+    const bm=await createImageBitmap(f);
+    const t=await decode(bm,bm.width,bm.height);
+    if(t){last='';handle(t)}else show('warn','Kein QR-Code erkannt<small>Bitte näher ran, scharf stellen und nochmal versuchen.</small>');
+  }catch(e){show('warn','Foto konnte nicht gelesen werden')}
+  this.value='';
+};
 function stopCam(){scanning=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 $('#mb').onclick=()=>{const t=$('#mc').value;if(t.trim()){handle(t);$('#mc').value='';last=''}};
 let armed=false;
