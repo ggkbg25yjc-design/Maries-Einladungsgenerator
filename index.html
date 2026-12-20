@@ -24,12 +24,18 @@ textarea{min-height:140px}
 .row{display:flex;gap:10px}.row>div{flex:1}
 .btn{display:block;width:100%;padding:13px;margin-top:12px;border:0;border-radius:12px;background:var(--ac);color:var(--ac-tx);font:inherit;font-weight:700}
 .btn.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
-.g{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--bd)}
+.g{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--bd)}
 .g:first-child{border-top:0}
 .g .n{color:var(--mu);font-variant-numeric:tabular-nums;min-width:2.4em}
-.g .nm{flex:1}.g small{display:block;color:var(--mu)}
-.g button{padding:8px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit}
+.g .nm{flex:1;min-width:45%}.g small{display:block;color:var(--mu)}
+.g button{padding:8px 10px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit}
 .in{color:var(--ok);font-weight:600}
+.out{color:var(--warn);font-weight:600}
+.btn:disabled{opacity:.4}.btn.dg{background:var(--bad);color:#fff}
+#res .btn{background:#fff;color:var(--bad)}
+#rm{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:center;justify-content:center;padding:16px;z-index:30}
+#rm .card{max-width:420px;width:100%;margin:0}
+#rm h2{margin:0 0 8px;font-size:1.15rem}
 video{width:100%;border-radius:14px;background:#000;aspect-ratio:1/1;object-fit:cover}
 #res{margin-top:12px;padding:18px;border-radius:14px;text-align:center;font-weight:700;font-size:1.2rem;background:var(--card);border:1px solid var(--bd);color:var(--mu)}
 #res.ok{background:var(--ok);color:#fff;border-color:var(--ok)}
@@ -12464,6 +12470,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     <p class="hint">Bereits erzeugte Tickets behalten ihren Code, wenn der Name gleich bleibt. Einmal erzeugt, einzeln per WhatsApp an die Gäste schicken – nicht in die Gruppe.</p>
   </div>
   <div class="card" id="lc"><div id="list"></div></div>
+  <button class="btn sec" id="rall" style="color:var(--bad);margin-bottom:24px">Alle Tickets zurücksetzen …</button>
 </section>
 
 <section id="p2" class="hide">
@@ -12480,6 +12487,14 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 </section>
 </main>
 
+<div id="rm"><div class="card">
+  <h2>⚠️ Wirklich alle Tickets löschen?</h2>
+  <p id="rmt" style="margin:0 0 8px"></p>
+  <p style="margin:0 0 8px">Bereits verschickte Tickets werden <b>sofort ungültig</b>, auch alle Check-ins gehen verloren. Das lässt sich <b>nicht rückgängig</b> machen.</p>
+  <label for="rmi">Zur Bestätigung LÖSCHEN eintippen</label><input id="rmi" autocomplete="off" autocapitalize="characters">
+  <button class="btn dg" id="rmo" disabled>Endgültig löschen</button>
+  <button class="btn sec" id="rmc">Abbrechen</button>
+</div></div>
 <div id="ov"><img id="oi" alt="Ticket"><p>Bild lange gedrückt halten → „Bild sichern“ oder „Teilen“, dann einzeln an den Gast schicken.</p><button class="btn" id="osh">Teilen …</button><button class="btn sec" id="ocl" style="color:#fff;border-color:#fff">Schließen</button></div>
 
 <script>
@@ -12517,11 +12532,20 @@ $('#gen').onclick=()=>{
   save();renderList();
 };
 
+const tm=i=>new Date(i).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
 function renderList(){
   const L=$('#list');
   if(!S.guests.length){L.innerHTML='<p class="hint" style="margin:0">Noch keine Tickets. Namen eintragen und „Tickets erzeugen“ tippen.</p>';return}
-  L.innerHTML=S.guests.map((g,i)=>`<div class="g"><span class="n">${pad(g.nr)}</span><span class="nm">${esc(g.name)}${g.used?`<small class="in">✓ eingelassen ${new Date(g.used).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}</small>`:''}</span><button data-a="s" data-i="${i}">Teilen</button><button data-a="t" data-i="${i}">Ticket</button></div>`).join('');
-  L.querySelectorAll('button').forEach(b=>b.onclick=()=>{const g=S.guests[+b.dataset.i];if(b.dataset.a==='s')shareCanvas(drawTicket(g),g);else showTicket(g)});
+  L.innerHTML=S.guests.map((g,i)=>{
+    const inside=g.used&&!g.out;
+    const st=inside?`<small class="in">✓ drin seit ${tm(g.used)}</small>`:(g.used?`<small class="out">↩ draußen seit ${tm(g.out)}</small>`:'');
+    return `<div class="g"><span class="n">${pad(g.nr)}</span><span class="nm">${esc(g.name)}${st}</span>${inside?`<button data-a="o" data-i="${i}">Check-out</button>`:''}<button data-a="s" data-i="${i}">Teilen</button><button data-a="t" data-i="${i}">Ticket</button></div>`}).join('');
+  L.querySelectorAll('button').forEach(b=>b.onclick=()=>{const g=S.guests[+b.dataset.i],a=b.dataset.a;
+    if(a==='s')shareCanvas(drawTicket(g),g);else if(a==='o')checkout(g.code);else showTicket(g)});
+}
+function checkout(code){
+  const g=S.guests.find(x=>x.code===code);if(!g||!g.used||g.out)return;
+  g.out=new Date().toISOString();save();renderList();count();
 }
 
 function drawTicket(g){
@@ -12566,15 +12590,22 @@ const v=$('#v'),cv=$('#c'),cx=cv.getContext('2d',{willReadFrequently:true}),res=
 let stream=null,scanning=false,last='',lastT=0,busy=false,det=null;
 try{if('BarcodeDetector' in window)det=new BarcodeDetector({formats:['qr_code']})}catch(e){det=null}
 function show(cls,html){res.className=cls;res.innerHTML=html}
-function count(){const u=S.guests.filter(g=>g.used).length;$('#cnt').textContent=u+' von '+S.guests.length+' Gästen eingelassen'}
+function count(){
+  const ins=S.guests.filter(g=>g.used&&!g.out).length,was=S.guests.filter(g=>g.used).length;
+  $('#cnt').textContent=ins+' aktuell auf dem Gelände · '+was+' von '+S.guests.length+' waren schon da';
+}
 function handle(text){
   const code=text.trim().replace(/^M18:/i,'').toUpperCase(),now=Date.now();
   if(code===last&&now-lastT<4000)return;last=code;lastT=now;
   const g=S.guests.find(x=>x.code===code);
   if(!g){show('bad','✗ Ungültiger Code<small>Dieses Ticket gibt es nicht.</small>');navigator.vibrate&&navigator.vibrate([200,100,200]);return}
-  if(g.used){show('bad','✗ Bereits benutzt<small>'+esc(g.name)+' – eingelassen um '+new Date(g.used).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+' Uhr</small>');navigator.vibrate&&navigator.vibrate([200,100,200]);return}
-  g.used=new Date().toISOString();save();renderList();count();
-  show('ok','✓ Willkommen, '+esc(g.name)+'!<small>Ticket '+pad(g.nr)+' / '+pad(S.guests.length)+'</small>');navigator.vibrate&&navigator.vibrate(120);
+  if(g.used&&!g.out){
+    show('bad','✗ Schon auf dem Gelände<small>'+esc(g.name)+' – drin seit '+tm(g.used)+' Uhr</small><button class="btn" id="co">Jetzt auschecken</button>');
+    $('#co').onclick=()=>{checkout(g.code);show('warn','↩ '+esc(g.name)+' ausgecheckt<small>Beim nächsten Scan ist wieder Einlass möglich.</small>')};
+    navigator.vibrate&&navigator.vibrate([200,100,200]);return}
+  const again=!!g.used;
+  g.used=new Date().toISOString();g.out=null;save();renderList();count();
+  show('ok','✓ '+(again?'Willkommen zurück, ':'Willkommen, ')+esc(g.name)+'!<small>Ticket '+pad(g.nr)+'</small>');navigator.vibrate&&navigator.vibrate(120);
 }
 async function decode(src,w,h){
   let t=null;
@@ -12626,8 +12657,17 @@ $('#mb').onclick=()=>{const t=$('#mc').value;if(t.trim()){handle(t);$('#mc').val
 let armed=false;
 $('#rs').onclick=function(){
   if(!armed){armed=true;this.textContent='Wirklich zurücksetzen? Nochmal tippen';setTimeout(()=>{armed=false;this.textContent='Alle Check-ins zurücksetzen'},4000);return}
-  S.guests.forEach(g=>g.used=null);save();renderList();count();armed=false;this.textContent='Alle Check-ins zurücksetzen';show('','Check-ins zurückgesetzt');
+  S.guests.forEach(g=>{g.used=null;g.out=null});save();renderList();count();armed=false;this.textContent='Alle Check-ins zurücksetzen';show('','Check-ins zurückgesetzt');
 };
+
+$('#rall').onclick=()=>{
+  const ins=S.guests.filter(g=>g.used).length;
+  $('#rmt').textContent=S.guests.length?S.guests.length+' Tickets werden gelöscht'+(ins?' ('+ins+' Gäste waren bereits eingelassen).':'.'):'Es sind noch keine Tickets vorhanden.';
+  $('#rmi').value='';$('#rmo').disabled=true;$('#rm').style.display='flex';
+};
+$('#rmi').oninput=()=>{const v=$('#rmi').value.trim().toUpperCase();$('#rmo').disabled=!(v==='LÖSCHEN'||v==='LOESCHEN')||!S.guests.length};
+$('#rmc').onclick=()=>{$('#rm').style.display='none'};
+$('#rmo').onclick=()=>{S.guests=[];$('#fg').value='';save();renderList();count();$('#rm').style.display='none'};
 
 function tab(n){
   $('#p1').classList.toggle('hide',n!==1);$('#p2').classList.toggle('hide',n!==2);
